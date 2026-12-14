@@ -89,10 +89,58 @@ public class FriendsPlugin {
                     new ReplyCommand(friendService)
             );
 
+            startLobbyDrainWatcher();
+
             logger.info("SWLegende Friends Plugin erfolgreich aktiviert!");
         } catch (Exception ex) {
             logger.error("Fehler beim Starten von SWLegende Friends!", ex);
         }
+    }
+
+    private void startLobbyDrainWatcher() {
+        Path serverRoot = dataDirectory.toAbsolutePath().getParent();
+        if (serverRoot != null && serverRoot.getParent() != null) {
+            serverRoot = serverRoot.getParent(); // /home/container
+        }
+        if (serverRoot == null) {
+            return;
+        }
+        final Path drainFile = serverRoot.resolve(".swlegende-drain");
+        server.getScheduler().buildTask(this, () -> {
+            try {
+                if (!java.nio.file.Files.exists(drainFile)) {
+                    return;
+                }
+                String content = java.nio.file.Files.readString(drainFile, StandardCharsets.UTF_8).trim();
+                java.nio.file.Files.deleteIfExists(drainFile);
+                if (content.isEmpty() || !content.contains(":")) {
+                    return;
+                }
+                String[] parts = content.split(":", 2);
+                String fromName = parts[0].trim();
+                String toName = parts[1].trim();
+                var fromOpt = server.getServer(fromName);
+                var toOpt = server.getServer(toName);
+                if (fromOpt.isEmpty() || toOpt.isEmpty()) {
+                    logger.warn("[RollingRestart] Konnte Drain {}:{} nicht ausführen (Server nicht gefunden).", fromName, toName);
+                    return;
+                }
+                var fromServer = fromOpt.get();
+                var toServer = toOpt.get();
+                int moved = 0;
+                for (Player p : fromServer.getPlayersConnected()) {
+                    p.sendMessage(friendService.parse(
+                            "<gradient:#00E676:#00BCD4><bold>SWLegende.de</bold></gradient> <dark_gray>» "
+                                    + "<gray><yellow>" + fromName + " <gray>wird aktualisiert — du wirst auf <green>" + toName + " <gray>verschoben..."
+                    ));
+                    p.createConnectionRequest(toServer).fireAndForget();
+                    moved++;
+                }
+                logger.info("[RollingRestart] {} Spieler von {} nach {} verschoben.", moved, fromName, toName);
+            } catch (Exception ex) {
+                logger.warn("[RollingRestart] Fehler beim Prüfen der Drain-Datei: {}", ex.getMessage());
+            }
+        }).repeat(1, TimeUnit.SECONDS).schedule();
     }
 
     @Subscribe
