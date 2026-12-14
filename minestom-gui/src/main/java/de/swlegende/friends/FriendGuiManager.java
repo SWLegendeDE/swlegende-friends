@@ -14,6 +14,7 @@ import net.minestom.server.event.inventory.InventoryPreClickEvent;
 import net.minestom.server.event.item.ItemDropEvent;
 import net.minestom.server.event.player.PlayerBlockPlaceEvent;
 import net.minestom.server.event.player.PlayerDisconnectEvent;
+import net.minestom.server.event.player.PlayerPacketEvent;
 import net.minestom.server.event.player.PlayerPluginMessageEvent;
 import net.minestom.server.event.player.PlayerSpawnEvent;
 import net.minestom.server.event.player.PlayerUseItemEvent;
@@ -23,6 +24,7 @@ import net.minestom.server.inventory.InventoryType;
 import net.minestom.server.inventory.click.Click;
 import net.minestom.server.item.ItemStack;
 import net.minestom.server.item.Material;
+import net.minestom.server.network.packet.client.play.ClientNameItemPacket;
 import net.minestom.server.network.player.ResolvableProfile;
 import net.minestom.server.tag.Tag;
 import net.minestom.server.timer.TaskSchedule;
@@ -33,8 +35,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Minestom 26.3 Lobby Friend-System UI:
- * - Hotbar-Slot 8 (ganz rechts): Eigener Spielerkopf mit lila Namen "Friends"
- * - Rechtsklick auf Kopf -> 54-Slot Freundemenü (GommeHD-Stil mit Tabs, Köpfen, Sortierung & Einstellungen)
+ * - Hotbar-Slot 8 (ganz rechts): Eigener Spielerkopf im SWLegende-Stil ("» ꜰʀɪᴇɴᴅs")
+ * - Rechtsklick auf Kopf -> 54-Slot Freundemenü (Tabs, Köpfe, Sortierung, Amboss-Status-Editor & Einstellungen)
  * - Linksklick / Anhitten eines Spielers mit dem Friends-Kopf -> Sendet Freundschaftsanfrage!
  */
 public final class FriendGuiManager {
@@ -47,6 +49,7 @@ public final class FriendGuiManager {
     private static final MiniMessage MM = MiniMessage.miniMessage();
 
     private static final Map<UUID, MenuSession> ACTIVE_MENUS = new ConcurrentHashMap<>();
+    private static final Map<UUID, AnvilSession> ACTIVE_ANVILS = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> LAST_OPEN_CLICK = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> LAST_HIT_ADD = new ConcurrentHashMap<>();
 
@@ -68,9 +71,23 @@ public final class FriendGuiManager {
             int page,
             int totalPages,
             String sort,
+            String ownStatusEncoded,
+            int maxStatusLines,
             Map<Integer, EntryData> slotEntries,
             EntryData selectedFriend
     ) {
+    }
+
+    private static final class AnvilSession {
+        final Inventory inventory;
+        final int lineNumber;
+        volatile String currentText;
+
+        AnvilSession(Inventory inventory, int lineNumber, String initialText) {
+            this.inventory = inventory;
+            this.lineNumber = lineNumber;
+            this.currentText = initialText != null ? initialText : "";
+        }
     }
 
     private FriendGuiManager() {
@@ -157,11 +174,38 @@ public final class FriendGuiManager {
             }
         });
 
-        // 7. Klicks im Freundemenü & Schutz vor Verschieben des Hotbar-Items
+        // 7. Amboss-Texteingabe (Status-Editor) live empfangen
+        events.addListener(PlayerPacketEvent.class, event -> {
+            if (!(event.getPacket() instanceof ClientNameItemPacket packet)) {
+                return;
+            }
+            Player player = event.getPlayer();
+            AnvilSession anvil = ACTIVE_ANVILS.get(player.getUuid());
+            if (anvil == null) {
+                return;
+            }
+            String typed = packet.itemName() != null ? packet.itemName() : "";
+            anvil.currentText = typed;
+            updateAnvilResultItem(anvil);
+        });
+
+        // 8. Klicks im Freundemenü, Amboss-Status-Editor & Schutz vor Verschieben des Hotbar-Items
         events.addListener(InventoryPreClickEvent.class, event -> {
             Player player = event.getPlayer();
             if (isFriendsHead(event.getClickedItem())) {
                 event.setCancelled(true);
+                return;
+            }
+
+            AnvilSession anvil = ACTIVE_ANVILS.get(player.getUuid());
+            if (anvil != null && event.getInventory() == anvil.inventory) {
+                event.setCancelled(true);
+                if (event.getSlot() == 2) {
+                    ACTIVE_ANVILS.remove(player.getUuid());
+                    player.closeInventory();
+                    String safeText = anvil.currentText != null ? anvil.currentText.replace("|", " ").trim() : "";
+                    sendToVelocity(player, "FRIEND:SET_STATUS_LINE|" + anvil.lineNumber + "|" + safeText);
+                }
                 return;
             }
 
@@ -174,25 +218,31 @@ public final class FriendGuiManager {
         });
 
         events.addListener(InventoryCloseEvent.class, event -> {
-            MenuSession session = ACTIVE_MENUS.get(event.getPlayer().getUuid());
+            UUID u = event.getPlayer().getUuid();
+            MenuSession session = ACTIVE_MENUS.get(u);
             if (session != null && event.getInventory() == session.inventory()) {
-                ACTIVE_MENUS.remove(event.getPlayer().getUuid());
+                ACTIVE_MENUS.remove(u);
+            }
+            AnvilSession anvil = ACTIVE_ANVILS.get(u);
+            if (anvil != null && event.getInventory() == anvil.inventory) {
+                ACTIVE_ANVILS.remove(u);
             }
         });
 
         events.addListener(PlayerDisconnectEvent.class, event -> {
             UUID u = event.getPlayer().getUuid();
             ACTIVE_MENUS.remove(u);
+            ACTIVE_ANVILS.remove(u);
             LAST_OPEN_CLICK.remove(u);
             LAST_HIT_ADD.remove(u);
         });
 
-        System.out.println("[SWLegende FriendsGUI] Minestom Freundemenü, Hotbar-Spielerkopf & Hit-to-Add aktiviert!");
+        System.out.println("[SWLegende FriendsGUI] Minestom Freundemenü, Hotbar-Spielerkopf, Amboss-Status & Hit-to-Add aktiviert!");
     }
 
     private static void giveFriendsHead(Player player) {
         ItemStack head = buildPlayerHead(player.getSkin())
-                .withCustomName(parseNoItalic("<gradient:#A855F7:#EC4899><bold>Friends</bold></gradient>"))
+                .withCustomName(parseNoItalic("<dark_gray>» </dark_gray><gradient:#A855F7:#EC4899>ꜰʀɪᴇɴᴅs</gradient>"))
                 .withLore(List.of(
                         parseNoItalic("<gray>Rechtsklick: <light_purple>Freundemenü öffnen"),
                         parseNoItalic("<gray>Spieler schlagen: <green>Freundschaftsanfrage senden")
@@ -224,9 +274,9 @@ public final class FriendGuiManager {
     // -------------------------------------------------------------------------
 
     private static void handleMenuData(Player player, String payload) {
-        // FRIEND:MENU_DATA|tab|page|totalPages|sort|onlineCount|totalFriends|openRequests|ownStatus|settingsBits|entriesEncoded
-        String[] p = payload.split("\\|", 11);
-        if (p.length < 10) {
+        // FRIEND:MENU_DATA|tab|page|totalPages|sort|onlineCount|totalFriends|openRequests|ownStatusEncoded|settingsBits|maxStatusLines|entriesEncoded
+        String[] p = payload.split("\\|", 12);
+        if (p.length < 11) {
             return;
         }
         String tab = p[1].trim().toUpperCase(Locale.ROOT);
@@ -236,13 +286,15 @@ public final class FriendGuiManager {
         int onlineCount = parseInt(p[5], 0);
         int totalFriends = parseInt(p[6], 0);
         int openRequests = parseInt(p[7], 0);
-        String ownStatus = p[8].trim();
+        String ownStatusEncoded = p[8].trim();
         String settingsBits = p[9].trim();
-        String entriesEncoded = p.length >= 11 ? p[10] : "";
+        int maxStatusLines = Math.max(1, Math.min(3, parseInt(p[10], 1)));
+        String entriesEncoded = p.length >= 12 ? p[11] : "";
 
         String titleText = switch (tab) {
             case "REQUESTS" -> "<gradient:#A855F7:#EC4899><bold>Freundschaftsanfragen</bold></gradient>";
             case "SETTINGS" -> "<gradient:#A855F7:#EC4899><bold>Einstellungen</bold></gradient>";
+            case "STATUS" -> "<gradient:#A855F7:#EC4899><bold>Status bearbeiten</bold></gradient>";
             case "ONLINE" -> "<gradient:#A855F7:#EC4899><bold>Online-Freunde</bold></gradient>";
             default -> "<gradient:#A855F7:#EC4899><bold>Freundemenü</bold></gradient>";
         };
@@ -262,10 +314,7 @@ public final class FriendGuiManager {
         List<Component> selfLore = new ArrayList<>();
         selfLore.add(parseNoItalic("<gray>Online-Freunde: <green>" + onlineCount + "<dark_gray>/<yellow>" + totalFriends));
         selfLore.add(parseNoItalic("<gray>Offene Anfragen: <yellow>" + openRequests));
-        if (!ownStatus.isEmpty()) {
-            selfLore.add(Component.empty());
-            selfLore.add(parseNoItalic("<gray>Dein Status: <light_purple>" + esc(ownStatus)));
-        }
+        appendStatusLore(selfLore, ownStatusEncoded, "Dein Status");
         inv.setItemStack(4, buildPlayerHead(player.getSkin())
                 .withCustomName(parseNoItalic("<light_purple><bold>" + esc(player.getUsername()) + "</bold>"))
                 .withLore(selfLore));
@@ -301,11 +350,13 @@ public final class FriendGuiManager {
 
         if ("SETTINGS".equals(tab)) {
             renderSettings(inv, settingsBits);
+        } else if ("STATUS".equals(tab)) {
+            renderStatusTab(inv, player, ownStatusEncoded, maxStatusLines);
         } else {
             renderEntries(inv, tab, entriesEncoded, slotEntries);
         }
 
-        // Bottom Navigation Bar (Slots 45-53 — wie in Screenshots 1, 3, 4!)
+        // Bottom Navigation Bar (Slots 45-53)
         for (int i = 45; i < 54; i++) {
             inv.setItemStack(i, glass);
         }
@@ -326,16 +377,17 @@ public final class FriendGuiManager {
                 "REQUESTS".equals(tab)
         ));
 
-        // Slot 47: Eisenbrustplatte -> Status ändern
+        // Slot 47: Eisenbrustplatte -> Status ändern (öffnet Status-Zeilen-Menü + Amboss!)
+        List<Component> statusBtnLore = new ArrayList<>();
+        statusBtnLore.add(parseNoItalic("<gray>Freigeschaltete Zeilen: <yellow>" + maxStatusLines + "<dark_gray>/<yellow>3"));
+        appendStatusLore(statusBtnLore, ownStatusEncoded, "Aktueller Status");
+        statusBtnLore.add(Component.empty());
+        statusBtnLore.add(parseNoItalic("<dark_gray>» <green>Klicke zum Bearbeiten"));
         inv.setItemStack(47, navItem(
                 Material.IRON_CHESTPLATE,
                 "<aqua><bold>Status ändern</bold>",
-                List.of(
-                        parseNoItalic("<gray>Aktuell: " + (ownStatus.isEmpty() ? "<dark_gray>Kein Status" : "<light_purple>" + esc(ownStatus))),
-                        Component.empty(),
-                        parseNoItalic("<dark_gray>» <green>Klicke für /friend status")
-                ),
-                false
+                statusBtnLore,
+                "STATUS".equals(tab)
         ));
 
         // Slot 48: Feuerwerksrakete -> Online-Freunde Filter
@@ -346,7 +398,7 @@ public final class FriendGuiManager {
                 "ONLINE".equals(tab)
         ));
 
-        // Slot 49: Redstone-Verstärker -> Einstellungen (exakt wie Screenshot 3!)
+        // Slot 49: Redstone-Verstärker -> Einstellungen
         inv.setItemStack(49, navItem(
                 Material.REPEATER,
                 "<red><bold>Einstellungen</bold>",
@@ -366,8 +418,134 @@ public final class FriendGuiManager {
                     .withLore(List.of(parseNoItalic("<gray>Seite <aqua>" + (page + 2) + "<dark_gray>/<aqua>" + totalPages))));
         }
 
-        ACTIVE_MENUS.put(player.getUuid(), new MenuSession(inv, "MAIN", tab, page, totalPages, sort, slotEntries, null));
+        ACTIVE_MENUS.put(player.getUuid(), new MenuSession(
+                inv, "MAIN", tab, page, totalPages, sort, ownStatusEncoded, maxStatusLines, slotEntries, null
+        ));
         player.openInventory(inv);
+    }
+
+    private static void renderStatusTab(Inventory inv, Player player, String ownStatusEncoded, int maxStatusLines) {
+        String[] lines = decodeStatusLines(ownStatusEncoded);
+
+        // Zeile 1 (Slot 11) - immer freigeschaltet
+        inv.setItemStack(11, buildStatusLineItem(1, lines[0], true, ""));
+
+        // Zeile 2 (Slot 13) - ab Monster-Rang
+        inv.setItemStack(13, buildStatusLineItem(2, lines[1], maxStatusLines >= 2, "<gradient:#39ff14:#127500>Monster</gradient>"));
+
+        // Zeile 3 (Slot 15) - ab Monster+-Rang
+        inv.setItemStack(15, buildStatusLineItem(3, lines[2], maxStatusLines >= 3, "<gradient:#39ff14:#00e5ff>Monster+</gradient>"));
+
+        // Slot 29: Farbcodes-Hilfe
+        inv.setItemStack(29, ItemStack.of(Material.BOOK)
+                .withCustomName(parseNoItalic("<yellow><bold>Farbcodes</bold>"))
+                .withLore(List.of(
+                        parseNoItalic("<gray>Nutze <yellow>& <gray>im Amboss für Farben:"),
+                        parseNoItalic("<dark_red>&4 Dunkelrot  <red>&c Rot  <gold>&6 Gold"),
+                        parseNoItalic("<yellow>&e Gelb  <green>&a Grün  <aqua>&b Aqua"),
+                        parseNoItalic("<light_purple>&d Lila  <dark_purple>&5 Dunkellila  <blue>&9 Blau"),
+                        parseNoItalic("<gray><bold>&l Fett</bold>  <italic>&o Kursiv</italic>  <underlined>&n Unterstrichen</underlined>"),
+                        Component.empty(),
+                        parseNoItalic("<gray>Beispiel: <dark_red><bold>&4&lSWLegende")
+                )));
+
+        // Slot 31: Live-Vorschau des eigenen Status
+        List<Component> previewLore = new ArrayList<>();
+        boolean anySet = false;
+        for (int i = 0; i < 3; i++) {
+            if (!lines[i].isBlank()) {
+                previewLore.add(parseNoItalic(legacyToMiniMessage(lines[i])));
+                anySet = true;
+            }
+        }
+        if (!anySet) {
+            previewLore.add(parseNoItalic("<dark_gray>Kein Status gesetzt"));
+        }
+        inv.setItemStack(31, buildPlayerHead(player.getSkin())
+                .withCustomName(parseNoItalic("<light_purple><bold>Status-Vorschau</bold>"))
+                .withLore(previewLore));
+
+        // Slot 33: Kompletten Status zurücksetzen
+        inv.setItemStack(33, ItemStack.of(Material.BARRIER)
+                .withCustomName(parseNoItalic("<red><bold>Status zurücksetzen</bold>"))
+                .withLore(List.of(
+                        parseNoItalic("<gray>Löscht alle deine Status-Zeilen"),
+                        Component.empty(),
+                        parseNoItalic("<dark_gray>» <red>Klicke zum Löschen")
+                )));
+    }
+
+    private static ItemStack buildStatusLineItem(int lineNum, String currentRaw, boolean unlocked, String requiredRankMm) {
+        if (!unlocked) {
+            return ItemStack.of(Material.GRAY_DYE)
+                    .withCustomName(parseNoItalic("<red><bold>Zeile " + lineNum + "</bold> <dark_gray>(Gesperrt)"))
+                    .withLore(List.of(
+                            parseNoItalic("<gray>Diese Status-Zeile ist gesperrt."),
+                            parseNoItalic("<gray>Benötigt den " + requiredRankMm + "<gray>-Rang!")
+                    ));
+        }
+
+        List<Component> lore = new ArrayList<>();
+        if (currentRaw == null || currentRaw.isBlank()) {
+            lore.add(parseNoItalic("<gray>Aktuell: <dark_gray>Nicht gesetzt"));
+        } else {
+            lore.add(parseNoItalic("<gray>Aktuell: " + legacyToMiniMessage(currentRaw)));
+        }
+        lore.add(Component.empty());
+        lore.add(parseNoItalic("<green>Linksklick: <gray>Im Amboss bearbeiten"));
+        lore.add(parseNoItalic("<red>Rechtsklick: <gray>Zeile löschen"));
+        lore.add(parseNoItalic("<dark_gray>Farbcodes erlaubt (z.B. <yellow>&4&lText<dark_gray>)"));
+
+        ItemStack item = ItemStack.of(Material.PAPER)
+                .withCustomName(parseNoItalic("<light_purple><bold>Zeile " + lineNum + "</bold>"))
+                .withLore(lore);
+        if (currentRaw != null && !currentRaw.isBlank()) {
+            item = item.with(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+        }
+        return item;
+    }
+
+    private static void openStatusAnvil(Player player, int lineNumber, String currentRaw) {
+        Inventory anvilInv = new Inventory(
+                InventoryType.ANVIL,
+                parseNoItalic("<gradient:#A855F7:#EC4899><bold>Status Zeile " + lineNumber + "</bold></gradient>")
+        );
+        String initial = (currentRaw != null && !currentRaw.isBlank()) ? currentRaw : "";
+        ItemStack inputPaper = ItemStack.of(Material.PAPER)
+                .withCustomName(Component.text(initial.isEmpty() ? " " : initial))
+                .withLore(List.of(
+                        parseNoItalic("<gray>Benenne dieses Papier oben um!"),
+                        parseNoItalic("<gray>Farbcodes: <yellow>&4&lBeispiel"),
+                        parseNoItalic("<green>Klicke danach rechts auf das Papier!")
+                ));
+        anvilInv.setItemStack(0, inputPaper);
+
+        AnvilSession session = new AnvilSession(anvilInv, lineNumber, initial);
+        updateAnvilResultItem(session);
+
+        ACTIVE_MENUS.remove(player.getUuid());
+        ACTIVE_ANVILS.put(player.getUuid(), session);
+        player.openInventory(anvilInv);
+    }
+
+    private static void updateAnvilResultItem(AnvilSession anvil) {
+        String raw = anvil.currentText != null ? anvil.currentText.trim() : "";
+        List<Component> lore = new ArrayList<>();
+        if (raw.isEmpty()) {
+            lore.add(parseNoItalic("<gray>Vorschau: <dark_gray>Leer (löscht Zeile)"));
+        } else {
+            lore.add(parseNoItalic("<gray>Vorschau: " + legacyToMiniMessage(raw)));
+        }
+        lore.add(Component.empty());
+        lore.add(parseNoItalic("<green><bold>» Klicke zum Speichern!</bold>"));
+
+        ItemStack resultPaper = ItemStack.of(Material.PAPER)
+                .withCustomName(raw.isEmpty()
+                        ? parseNoItalic("<yellow><bold>Zeile " + anvil.lineNumber + " speichern</bold>")
+                        : parseNoItalic(legacyToMiniMessage(raw)))
+                .withLore(lore)
+                .with(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+        anvil.inventory.setItemStack(2, resultPaper);
     }
 
     private static void renderEntries(Inventory inv, String tab, String entriesEncoded, Map<Integer, EntryData> slotEntries) {
@@ -417,10 +595,7 @@ public final class FriendGuiManager {
             } else if (online) {
                 List<Component> lore = new ArrayList<>();
                 lore.add(parseNoItalic("<green>Online <gray>auf <yellow>" + esc(serverOrSeen)));
-                if (!statusText.isEmpty()) {
-                    lore.add(Component.empty());
-                    lore.add(parseNoItalic("<gray>Status: <light_purple>" + esc(statusText)));
-                }
+                appendStatusLore(lore, statusText, "Status");
                 lore.add(Component.empty());
                 lore.add(parseNoItalic("<dark_gray>» <aqua>Klicke für Optionen"));
 
@@ -431,10 +606,7 @@ public final class FriendGuiManager {
                 List<Component> lore = new ArrayList<>();
                 lore.add(parseNoItalic("<red>Offline"));
                 lore.add(parseNoItalic("<gray>Zuletzt online: <yellow>" + esc(serverOrSeen)));
-                if (!statusText.isEmpty()) {
-                    lore.add(Component.empty());
-                    lore.add(parseNoItalic("<gray>Status: <light_purple>" + esc(statusText)));
-                }
+                appendStatusLore(lore, statusText, "Status");
                 lore.add(Component.empty());
                 lore.add(parseNoItalic("<dark_gray>» <aqua>Klicke für Optionen"));
 
@@ -491,11 +663,14 @@ public final class FriendGuiManager {
         }
 
         // Slot 4: Kopf des Freundes
+        List<Component> headLore = new ArrayList<>();
+        headLore.add(parseNoItalic(friend.online()
+                ? "<green>Online <gray>auf <yellow>" + esc(friend.serverOrLastSeen())
+                : "<red>Offline <dark_gray>(" + esc(friend.serverOrLastSeen()) + ")"));
+        appendStatusLore(headLore, friend.statusText(), "Status");
         inv.setItemStack(4, (friend.online() ? buildHeadFromTextures(friend.skinTextures(), friend.skinSignature()) : ItemStack.of(Material.SKELETON_SKULL))
                 .withCustomName(parseNoItalic((friend.online() ? "<green>● <light_purple>" : "<red>● <gray>") + "<bold>" + esc(friend.name()) + "</bold>"))
-                .withLore(List.of(parseNoItalic(friend.online()
-                        ? "<green>Online <gray>auf <yellow>" + esc(friend.serverOrLastSeen())
-                        : "<red>Offline <dark_gray>(" + esc(friend.serverOrLastSeen()) + ")"))));
+                .withLore(headLore));
 
         // Slot 11: Nachspringen
         inv.setItemStack(11, ItemStack.of(Material.ENDER_PEARL)
@@ -503,11 +678,6 @@ public final class FriendGuiManager {
                 .withLore(List.of(parseNoItalic(friend.online()
                         ? "<gray>Springe direkt auf <yellow>" + esc(friend.serverOrLastSeen())
                         : "<red>Spieler ist derzeit offline"))));
-
-        // Slot 13: Private Nachricht
-        inv.setItemStack(13, ItemStack.of(Material.PAPER)
-                .withCustomName(parseNoItalic("<green><bold>Nachricht schreiben</bold>"))
-                .withLore(List.of(parseNoItalic("<gray>Bereitet <aqua>/msg " + esc(friend.name()) + " <gray>im Chat vor"))));
 
         // Slot 15: Freund entfernen
         inv.setItemStack(15, ItemStack.of(Material.BARRIER)
@@ -519,7 +689,8 @@ public final class FriendGuiManager {
                 .withCustomName(parseNoItalic("<yellow><bold>← Zurück zum Freundemenü</bold>")));
 
         ACTIVE_MENUS.put(player.getUuid(), new MenuSession(
-                inv, "FRIEND_OPTIONS", parent.tab(), parent.page(), parent.totalPages(), parent.sort(), Map.of(), friend
+                inv, "FRIEND_OPTIONS", parent.tab(), parent.page(), parent.totalPages(), parent.sort(),
+                parent.ownStatusEncoded(), parent.maxStatusLines(), Map.of(), friend
         ));
         player.openInventory(inv);
     }
@@ -533,9 +704,6 @@ public final class FriendGuiManager {
             if (slot == 11) {
                 player.closeInventory();
                 sendToVelocity(player, "FRIEND:JUMP|" + f.uuid() + "|" + f.name());
-            } else if (slot == 13) {
-                player.closeInventory();
-                sendToVelocity(player, "FRIEND:MSG_HINT|" + f.name());
             } else if (slot == 15) {
                 sendToVelocity(player, "FRIEND:REMOVE|" + f.uuid() + "|" + f.name());
             } else if (slot == 22) {
@@ -569,8 +737,7 @@ public final class FriendGuiManager {
             return;
         }
         if (slot == 47) {
-            player.closeInventory();
-            sendToVelocity(player, "FRIEND:STATUS_HINT");
+            sendToVelocity(player, "FRIEND:OPEN_MENU|STATUS|0|" + session.sort());
             return;
         }
         if (slot == 48) {
@@ -587,6 +754,38 @@ public final class FriendGuiManager {
         }
         if (slot == 53 && session.page() + 1 < session.totalPages()) {
             sendToVelocity(player, "FRIEND:OPEN_MENU|" + session.tab() + "|" + (session.page() + 1) + "|" + session.sort());
+            return;
+        }
+
+        // Status-Tab Klicks (Zeile 1, Zeile 2, Zeile 3, Löschen)
+        if ("STATUS".equals(session.tab())) {
+            String[] lines = decodeStatusLines(session.ownStatusEncoded());
+            boolean isRightClick = click instanceof Click.Right;
+            if (slot == 11) {
+                if (isRightClick) {
+                    sendToVelocity(player, "FRIEND:SET_STATUS_LINE|1|");
+                } else {
+                    openStatusAnvil(player, 1, lines[0]);
+                }
+            } else if (slot == 13) {
+                if (session.maxStatusLines() >= 2) {
+                    if (isRightClick) {
+                        sendToVelocity(player, "FRIEND:SET_STATUS_LINE|2|");
+                    } else {
+                        openStatusAnvil(player, 2, lines[1]);
+                    }
+                }
+            } else if (slot == 15) {
+                if (session.maxStatusLines() >= 3) {
+                    if (isRightClick) {
+                        sendToVelocity(player, "FRIEND:SET_STATUS_LINE|3|");
+                    } else {
+                        openStatusAnvil(player, 3, lines[2]);
+                    }
+                }
+            } else if (slot == 33) {
+                sendToVelocity(player, "FRIEND:CLEAR_STATUS");
+            }
             return;
         }
 
@@ -624,6 +823,91 @@ public final class FriendGuiManager {
     // -------------------------------------------------------------------------
     // Item & Component Helpers
     // -------------------------------------------------------------------------
+
+    private static void appendStatusLore(List<Component> lore, String encodedStatus, String header) {
+        String[] lines = decodeStatusLines(encodedStatus);
+        List<String> nonEmpty = new ArrayList<>();
+        for (String line : lines) {
+            if (line != null && !line.isBlank()) {
+                nonEmpty.add(line);
+            }
+        }
+        if (nonEmpty.isEmpty()) {
+            return;
+        }
+        lore.add(Component.empty());
+        if (nonEmpty.size() == 1) {
+            lore.add(parseNoItalic("<gray>" + header + ": " + legacyToMiniMessage(nonEmpty.get(0))));
+        } else {
+            lore.add(parseNoItalic("<gray>" + header + ":"));
+            for (String line : nonEmpty) {
+                lore.add(parseNoItalic(" <dark_gray>» " + legacyToMiniMessage(line)));
+            }
+        }
+    }
+
+    private static String[] decodeStatusLines(String encoded) {
+        String[] res = new String[]{"", "", ""};
+        if (encoded == null || encoded.isBlank()) {
+            return res;
+        }
+        String[] parts = encoded.split("%%NL%%", -1);
+        for (int i = 0; i < Math.min(3, parts.length); i++) {
+            res[i] = parts[i] != null ? parts[i] : "";
+        }
+        return res;
+    }
+
+    private static String legacyToMiniMessage(String input) {
+        if (input == null || input.isEmpty()) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder("<light_purple>");
+        for (int i = 0; i < input.length(); i++) {
+            char c = input.charAt(i);
+            if ((c == '&' || c == '§') && i + 1 < input.length()) {
+                char code = Character.toLowerCase(input.charAt(i + 1));
+                String tag = switch (code) {
+                    case '0' -> "<black>";
+                    case '1' -> "<dark_blue>";
+                    case '2' -> "<dark_green>";
+                    case '3' -> "<dark_aqua>";
+                    case '4' -> "<dark_red>";
+                    case '5' -> "<dark_purple>";
+                    case '6' -> "<gold>";
+                    case '7' -> "<gray>";
+                    case '8' -> "<dark_gray>";
+                    case '9' -> "<blue>";
+                    case 'a' -> "<green>";
+                    case 'b' -> "<aqua>";
+                    case 'c' -> "<red>";
+                    case 'd' -> "<light_purple>";
+                    case 'e' -> "<yellow>";
+                    case 'f' -> "<gray>";
+                    case 'l' -> "<bold>";
+                    case 'o' -> "<italic>";
+                    case 'n' -> "<underlined>";
+                    case 'm' -> "<strikethrough>";
+                    case 'k' -> "<obfuscated>";
+                    case 'r' -> "<reset><light_purple>";
+                    default -> null;
+                };
+                if (tag != null) {
+                    out.append(tag);
+                    i++;
+                    continue;
+                }
+            }
+            if (c == '\\') {
+                out.append("\\\\");
+            } else if (c == '<') {
+                out.append("\\<");
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
+    }
 
     private static ItemStack navItem(Material mat, String title, List<Component> lore, boolean active) {
         ItemStack item = ItemStack.of(mat)

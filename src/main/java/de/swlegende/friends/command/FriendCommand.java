@@ -13,7 +13,7 @@ import java.util.Locale;
 public class FriendCommand implements SimpleCommand {
 
     private static final List<String> SUBCOMMANDS = List.of(
-            "add", "accept", "deny", "remove", "list", "requests", "jump", "msg", "status", "toggle", "help"
+            "add", "accept", "deny", "remove", "list", "requests", "jump", "status", "toggle", "help"
     );
 
     private final ProxyServer server;
@@ -77,21 +77,17 @@ public class FriendCommand implements SimpleCommand {
                 }
                 service.jumpToFriendAsync(player, args[1]);
             }
-            case "msg", "tell" -> {
-                if (args.length < 3) {
-                    player.sendMessage(service.prefixed("<gray>Nutze: <light_purple>/friend msg <Spieler> <Nachricht>"));
-                    return;
-                }
-                String msg = String.join(" ", Arrays.copyOfRange(args, 2, args.length));
-                service.sendPrivateMessageAsync(player, args[1], msg);
-            }
             case "status" -> {
                 if (args.length < 2) {
-                    player.sendMessage(service.prefixed("<gray>Nutze: <light_purple>/friend status <Text|clear>"));
+                    service.openMenuAsync(player, "STATUS", 0, "ONLINE");
                     return;
                 }
                 String statusText = String.join(" ", Arrays.copyOfRange(args, 1, args.length));
-                service.setStatusAsync(player, statusText);
+                if (statusText.equalsIgnoreCase("clear") || statusText.equalsIgnoreCase("reset")) {
+                    service.clearStatusAsync(player, false, "ONLINE");
+                } else {
+                    service.setStatusLineAsync(player, 1, statusText, false, "ONLINE");
+                }
             }
             case "toggle", "settings" -> {
                 if (args.length < 2) {

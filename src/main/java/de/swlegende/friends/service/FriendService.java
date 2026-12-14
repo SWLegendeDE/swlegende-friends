@@ -406,25 +406,237 @@ public class FriendService {
         sendPrivateMessageAsync(sender, partnerOpt.get().getUsername(), message);
     }
 
-    public void setStatusAsync(Player player, String rawStatus) {
+    public void setStatusLineAsync(Player player, int lineNumber, String rawLine, boolean refreshStatusGui, String guiSort) {
         executor.execute(() -> {
             try {
-                if (rawStatus == null || rawStatus.isBlank() || rawStatus.equalsIgnoreCase("clear") || rawStatus.equalsIgnoreCase("reset")) {
-                    repo.updateStatus(player.getUniqueId(), null, System.currentTimeMillis());
-                    player.sendMessage(prefixed("<gray>Dein Status wurde <yellow>zurückgesetzt<gray>."));
+                int maxLines = getMaxStatusLines(player);
+                if (lineNumber < 1 || lineNumber > 3) {
                     return;
                 }
-                String trimmed = rawStatus.trim();
-                if (trimmed.length() > 120) {
-                    trimmed = trimmed.substring(0, 120);
+                if (lineNumber > maxLines) {
+                    String neededRank = lineNumber == 2
+                            ? "<gradient:#39ff14:#127500>Monster</gradient>"
+                            : "<gradient:#39ff14:#00e5ff>Monster+</gradient>";
+                    player.sendMessage(prefixed("<red>Für Status-Zeile <yellow>" + lineNumber + " <red>benötigst du den " + neededRank + "<red>-Rang!"));
+                    return;
                 }
-                repo.updateStatus(player.getUniqueId(), trimmed, System.currentTimeMillis());
-                player.sendMessage(prefixed("<gray>Dein neuer Status: <light_purple>" + esc(trimmed)));
+
+                Optional<FriendProfile> existing = repo.findPlayerByUuid(player.getUniqueId());
+                String[] lines = splitStatusLines(existing.map(FriendProfile::statusText).orElse(""));
+
+                String cleaned = rawLine == null ? "" : rawLine.replace("\r", "").replace("\n", " ").trim();
+                if (cleaned.equalsIgnoreCase("clear") || cleaned.equalsIgnoreCase("reset") || cleaned.equalsIgnoreCase("-")) {
+                    cleaned = "";
+                }
+                if (cleaned.length() > 50) {
+                    cleaned = cleaned.substring(0, 50);
+                }
+
+                lines[lineNumber - 1] = cleaned;
+                // Trim lines beyond player's rank
+                for (int i = maxLines; i < 3; i++) {
+                    lines[i] = "";
+                }
+
+                String combined = joinStatusLines(lines);
+                repo.updateStatus(player.getUniqueId(), combined.isEmpty() ? null : combined, System.currentTimeMillis());
+
+                if (cleaned.isEmpty()) {
+                    player.sendMessage(prefixed("<gray>Status-Zeile <yellow>" + lineNumber + " <gray>wurde <red>gelöscht<gray>."));
+                } else {
+                    player.sendMessage(prefixed("<gray>Status-Zeile <yellow>" + lineNumber + " <gray>gesetzt: " + legacyToMiniMessage(cleaned)));
+                }
+
+                if (refreshStatusGui) {
+                    sendMenuDataToBackend(player, "STATUS", 0, guiSort != null ? guiSort : "ONLINE");
+                }
             } catch (SQLException ex) {
-                logger.error("Fehler bei /friend status", ex);
+                logger.error("Fehler beim Setzen von Status-Zeile {}", lineNumber, ex);
                 player.sendMessage(prefixed("<red>Fehler beim Speichern deines Status."));
             }
         });
+    }
+
+    public void clearStatusAsync(Player player, boolean refreshStatusGui, String guiSort) {
+        executor.execute(() -> {
+            try {
+                repo.updateStatus(player.getUniqueId(), null, System.currentTimeMillis());
+                player.sendMessage(prefixed("<gray>Dein kompletter Status wurde <yellow>zurückgesetzt<gray>."));
+                if (refreshStatusGui) {
+                    sendMenuDataToBackend(player, "STATUS", 0, guiSort != null ? guiSort : "ONLINE");
+                }
+            } catch (SQLException ex) {
+                logger.error("Fehler beim Löschen des Status", ex);
+                player.sendMessage(prefixed("<red>Fehler beim Zurücksetzen deines Status."));
+            }
+        });
+    }
+
+    public int getMaxStatusLines(Player player) {
+        // 3 Zeilen: Monster+ oder Team-Ränge oder explizite Permission
+        if (player.hasPermission("friends.status.lines.3")
+                || player.hasPermission("group.monster+")
+                || player.hasPermission("group.monsterplus")
+                || player.hasPermission("group.monster_plus")
+                || player.hasPermission("group.admin")
+                || player.hasPermission("group.owner")
+                || player.hasPermission("group.developer")
+                || player.hasPermission("group.dev")
+                || player.hasPermission("group.srdev")
+                || player.hasPermission("group.moderator")
+                || player.hasPermission("group.mod")
+                || player.hasPermission("group.srmod")
+                || player.hasPermission("group.supporter")
+                || player.hasPermission("group.sup")
+                || player.hasPermission("group.builder")
+                || player.hasPermission("group.content")
+                || player.hasPermission("group.team")
+                || player.hasPermission("moderation.report.see")) {
+            return 3;
+        }
+        int lpLines = resolveLuckPermsStatusLines(player.getUniqueId());
+        if (lpLines >= 3) {
+            return 3;
+        }
+        // 2 Zeilen: Monster-Rang oder explizite Permission
+        if (lpLines == 2
+                || player.hasPermission("friends.status.lines.2")
+                || player.hasPermission("group.monster")) {
+            return 2;
+        }
+        return 1;
+    }
+
+    private int resolveLuckPermsStatusLines(UUID uuid) {
+        try {
+            Class<?> providerClass = Class.forName("net.luckperms.api.LuckPermsProvider");
+            Object api = providerClass.getMethod("get").invoke(null);
+            Object userManager = api.getClass().getMethod("getUserManager").invoke(api);
+            Object user = userManager.getClass().getMethod("getUser", UUID.class).invoke(userManager, uuid);
+            if (user == null) {
+                return 1;
+            }
+            int best = 1;
+            Object primaryObj = user.getClass().getMethod("getPrimaryGroup").invoke(user);
+            if (primaryObj instanceof String primary) {
+                best = Math.max(best, rankNameToLines(primary));
+            }
+            Class<?> queryOptsClass = Class.forName("net.luckperms.api.query.QueryOptions");
+            Object defaultOpts = queryOptsClass.getMethod("defaultContextualOptions").invoke(null);
+            Object groupsObj = user.getClass().getMethod("getInheritedGroups", queryOptsClass).invoke(user, defaultOpts);
+            if (groupsObj instanceof Collection<?> groups) {
+                for (Object g : groups) {
+                    Object nameObj = g.getClass().getMethod("getName").invoke(g);
+                    if (nameObj instanceof String gName) {
+                        best = Math.max(best, rankNameToLines(gName));
+                    }
+                }
+            }
+            return best;
+        } catch (Throwable ignored) {
+            return 1;
+        }
+    }
+
+    private static int rankNameToLines(String groupName) {
+        if (groupName == null) {
+            return 1;
+        }
+        String g = groupName.toLowerCase(Locale.ROOT).trim();
+        if (g.equals("monster+") || g.equals("monsterplus") || g.equals("monster_plus")
+                || g.equals("admin") || g.equals("owner") || g.equals("dev") || g.equals("developer")
+                || g.equals("srdev") || g.equals("mod") || g.equals("moderator") || g.equals("srmod")
+                || g.equals("sup") || g.equals("supporter") || g.equals("builder") || g.equals("content")
+                || g.equals("team")) {
+            return 3;
+        }
+        if (g.equals("monster")) {
+            return 2;
+        }
+        return 1;
+    }
+
+    private static String[] splitStatusLines(String status) {
+        String[] result = new String[]{"", "", ""};
+        if (status == null || status.isEmpty()) {
+            return result;
+        }
+        String[] raw = status.split("\n", -1);
+        for (int i = 0; i < Math.min(3, raw.length); i++) {
+            result[i] = raw[i] != null ? raw[i] : "";
+        }
+        return result;
+    }
+
+    private static String joinStatusLines(String[] lines) {
+        int lastNonEmpty = -1;
+        for (int i = 0; i < lines.length; i++) {
+            if (lines[i] != null && !lines[i].isBlank()) {
+                lastNonEmpty = i;
+            }
+        }
+        if (lastNonEmpty < 0) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i <= lastNonEmpty; i++) {
+            if (i > 0) {
+                sb.append('\n');
+            }
+            sb.append(lines[i] != null ? lines[i] : "");
+        }
+        return sb.toString();
+    }
+
+    public static String legacyToMiniMessage(String input) {
+        if (input == null || input.isEmpty()) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder("<light_purple>");
+        for (int i = 0; i < input.length(); i++) {
+            char c = input.charAt(i);
+            if ((c == '&' || c == '§') && i + 1 < input.length()) {
+                char code = Character.toLowerCase(input.charAt(i + 1));
+                String tag = switch (code) {
+                    case '0' -> "<black>";
+                    case '1' -> "<dark_blue>";
+                    case '2' -> "<dark_green>";
+                    case '3' -> "<dark_aqua>";
+                    case '4' -> "<dark_red>";
+                    case '5' -> "<dark_purple>";
+                    case '6' -> "<gold>";
+                    case '7' -> "<gray>";
+                    case '8' -> "<dark_gray>";
+                    case '9' -> "<blue>";
+                    case 'a' -> "<green>";
+                    case 'b' -> "<aqua>";
+                    case 'c' -> "<red>";
+                    case 'd' -> "<light_purple>";
+                    case 'e' -> "<yellow>";
+                    case 'f' -> "<gray>";
+                    case 'l' -> "<bold>";
+                    case 'o' -> "<italic>";
+                    case 'n' -> "<underlined>";
+                    case 'm' -> "<strikethrough>";
+                    case 'k' -> "<obfuscated>";
+                    case 'r' -> "<reset><light_purple>";
+                    default -> null;
+                };
+                if (tag != null) {
+                    out.append(tag);
+                    i++;
+                    continue;
+                }
+            }
+            if (c == '\\') {
+                out.append("\\\\");
+            } else if (c == '<') {
+                out.append("\\<");
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
     }
 
     public void toggleSettingAsync(Player player, String key, boolean refreshGui, String guiSort) {
@@ -487,9 +699,7 @@ public class FriendService {
                         if (online.isPresent()) {
                             String srv = online.get().getCurrentServer().map(c -> c.getServerInfo().getName()).orElse("Lobby");
                             Component line = parse("<gray>↳ <green>● <light_purple>" + esc(f.username()) + " <dark_gray>[<aqua>" + esc(srv) + "<dark_gray>] ")
-                                    .append(parse("<yellow>[Springen]").clickEvent(ClickEvent.runCommand("/friend jump " + f.username())))
-                                    .append(parse(" "))
-                                    .append(parse("<aqua>[MSG]").clickEvent(ClickEvent.suggestCommand("/msg " + f.username() + " ")));
+                                    .append(parse("<yellow>[Springen]").clickEvent(ClickEvent.runCommand("/friend jump " + f.username())));
                             player.sendMessage(line);
                         } else {
                             player.sendMessage(parse("<gray>↳ <red>● <gray>" + esc(f.username()) + " <dark_gray>(Offline — " + formatDate(f.lastSeen()) + ")"));
@@ -538,8 +748,7 @@ public class FriendService {
         player.sendMessage(parse("<gray>↳ <light_purple>/friend list <dark_gray>» <gray>Alle Freunde anzeigen"));
         player.sendMessage(parse("<gray>↳ <light_purple>/friend requests <dark_gray>» <gray>Offene Anfragen anzeigen"));
         player.sendMessage(parse("<gray>↳ <light_purple>/friend jump <Spieler> <dark_gray>» <gray>Zu einem Freund springen"));
-        player.sendMessage(parse("<gray>↳ <light_purple>/msg <Spieler> <Text> <dark_gray>» <gray>Private Nachricht senden"));
-        player.sendMessage(parse("<gray>↳ <light_purple>/friend status <Text|clear> <dark_gray>» <gray>Eigenen Status setzen"));
+        player.sendMessage(parse("<gray>↳ <light_purple>/friend status <dark_gray>» <gray>Status-Menü öffnen"));
         player.sendMessage(parse("<gray>↳ <light_purple>/friend toggle <requests|jump|notify|msg> <dark_gray>» <gray>Einstellungen ändern"));
         player.sendMessage(parse("<dark_gray><strikethrough>                                        </strikethrough>"));
     }
@@ -644,21 +853,14 @@ public class FriendService {
                     toggleSettingAsync(player, settingKey, true, sort);
                 }
             }
-            case "FRIEND:STATUS_HINT" -> player.sendMessage(
-                    prefixed("<gray>Klicke hier, um deinen Status zu ändern: ")
-                            .append(parse("<light_purple><bold>[Status setzen]</bold>")
-                                    .hoverEvent(HoverEvent.showText(parse("<light_purple>/friend status <Text>")))
-                                    .clickEvent(ClickEvent.suggestCommand("/friend status ")))
-            );
-            case "FRIEND:MSG_HINT" -> {
-                String targetName = parts.length >= 2 ? parts[1].trim() : "";
-                player.sendMessage(
-                        prefixed("<gray>Klicke hier, um <light_purple>" + esc(targetName) + " <gray>zu schreiben: ")
-                                .append(parse("<aqua><bold>[Nachricht schreiben]</bold>")
-                                        .hoverEvent(HoverEvent.showText(parse("<aqua>/msg " + esc(targetName) + " <Nachricht>")))
-                                        .clickEvent(ClickEvent.suggestCommand("/msg " + targetName + " ")))
-                );
+            case "FRIEND:SET_STATUS_LINE" -> {
+                if (parts.length >= 2) {
+                    int lineNum = parseInt(parts[1].trim(), 1);
+                    String text = parts.length >= 3 ? parts[2] : "";
+                    setStatusLineAsync(player, lineNum, text, true, "ONLINE");
+                }
             }
+            case "FRIEND:CLEAR_STATUS" -> clearStatusAsync(player, true, "ONLINE");
             default -> {
             }
         }
@@ -674,6 +876,7 @@ public class FriendService {
         if (ownStatus == null) {
             ownStatus = "";
         }
+        int maxStatusLines = getMaxStatusLines(player);
 
         int onlineCount = 0;
         for (FriendProfile f : allFriends) {
@@ -707,7 +910,7 @@ public class FriendService {
                         .append(clean(r.skinTextures())).append('~')
                         .append(clean(r.skinSignature()));
             }
-        } else if ("SETTINGS".equals(tab)) {
+        } else if ("SETTINGS".equals(tab) || "STATUS".equals(tab)) {
             totalItems = 0;
         } else {
             List<FriendProfile> list = new ArrayList<>(allFriends);
@@ -735,7 +938,7 @@ public class FriendService {
                         .append(isOnline ? "1" : "0").append('~')
                         .append(clean(isOnline ? srv : formatDate(f.lastSeen()))).append('~')
                         .append(f.lastSeen()).append('~')
-                        .append(clean(f.statusText())).append('~')
+                        .append(encodeStatus(f.statusText())).append('~')
                         .append(isOnline ? clean(f.skinTextures()) : "").append('~')
                         .append(isOnline ? clean(f.skinSignature()) : "");
             }
@@ -750,13 +953,25 @@ public class FriendService {
                 + onlineCount + "|"
                 + allFriends.size() + "|"
                 + requests.size() + "|"
-                + clean(ownStatus) + "|"
+                + encodeStatus(ownStatus) + "|"
                 + settings.toBitString() + "|"
+                + maxStatusLines + "|"
                 + entriesEncoded;
 
         player.getCurrentServer().ifPresent(conn ->
                 conn.sendPluginMessage(FRIENDS_CHANNEL, payload.getBytes(StandardCharsets.UTF_8))
         );
+    }
+
+    private static String encodeStatus(String value) {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        return value.replace("|", " ")
+                .replace("~", "-")
+                .replace(";;", ";")
+                .replace("\r", "")
+                .replace("\n", "%%NL%%");
     }
 
     // -------------------------------------------------------------------------
