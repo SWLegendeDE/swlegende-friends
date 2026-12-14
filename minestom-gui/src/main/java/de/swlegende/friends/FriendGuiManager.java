@@ -239,6 +239,7 @@ public final class FriendGuiManager {
             LAST_HIT_ADD.remove(u);
         });
 
+        PlayerHiderManager.register();
         System.out.println("[SWLegende FriendsGUI] Minestom Freundemenü, Hotbar-Spielerkopf, Amboss-Status & Hit-to-Add aktiviert!");
     }
 
@@ -432,15 +433,17 @@ public final class FriendGuiManager {
                 "SETTINGS".equals(tab)
         ));
 
-        // Slot 52 & 53: Seitenwechsel
+        // Slot 52 & 53: Seitenwechsel (Custom Resource Pack Pfeile)
         if (page > 0) {
-            inv.setItemStack(52, ItemStack.of(Material.ARROW)
-                    .withCustomName(parseNoItalic("<yellow><bold>← Vorherige Seite</bold>"))
+            inv.setItemStack(52, ItemStack.of(Material.PAPER)
+                    .with(DataComponents.ITEM_MODEL, "swlegende:back_arrow")
+                    .withCustomName(parseNoItalic("<light_purple><bold>← Vorherige Seite</bold>"))
                     .withLore(List.of(parseNoItalic("<gray>Seite <aqua>" + page + "<dark_gray>/<aqua>" + totalPages))));
         }
         if (page + 1 < totalPages) {
-            inv.setItemStack(53, ItemStack.of(Material.ARROW)
-                    .withCustomName(parseNoItalic("<yellow><bold>Nächste Seite →</bold>"))
+            inv.setItemStack(53, ItemStack.of(Material.PAPER)
+                    .with(DataComponents.ITEM_MODEL, "swlegende:next_arrow")
+                    .withCustomName(parseNoItalic("<light_purple><bold>Nächste Seite →</bold>"))
                     .withLore(List.of(parseNoItalic("<gray>Seite <aqua>" + (page + 2) + "<dark_gray>/<aqua>" + totalPages))));
         }
 
@@ -710,9 +713,10 @@ public final class FriendGuiManager {
                 .withCustomName(parseNoItalic("<red><bold>Freund entfernen</bold>"))
                 .withLore(List.of(parseNoItalic("<gray>Entfernt <light_purple>" + esc(friend.name()) + " <gray>aus deiner Freundesliste"))));
 
-        // Slot 22: Zurück
-        inv.setItemStack(22, ItemStack.of(Material.ARROW)
-                .withCustomName(parseNoItalic("<yellow><bold>← Zurück zum Freundemenü</bold>")));
+        // Slot 22: Zurück (Custom Resource Pack Pfeil)
+        inv.setItemStack(22, ItemStack.of(Material.PAPER)
+                .with(DataComponents.ITEM_MODEL, "swlegende:back_arrow")
+                .withCustomName(parseNoItalic("<light_purple><bold>← Zurück zum Freundemenü</bold>")));
 
         ACTIVE_MENUS.put(player.getUuid(), new MenuSession(
                 inv, "FRIEND_OPTIONS", parent.tab(), parent.page(), parent.totalPages(), parent.sort(),
