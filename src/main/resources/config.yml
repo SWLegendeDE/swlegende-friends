@@ -1,0 +1,24 @@
+# ==============================================================================
+#                     SWLegende.de — Friends Plugin Config
+# ==============================================================================
+general:
+  timezone: "Europe/Berlin"
+  max-friends: 100
+  request-cooldown-seconds: 3
+
+database:
+  # "sqlite" oder "mysql" / "mariadb"
+  type: "sqlite"
+  sqlite:
+    file: "friends.db"
+  mysql:
+    host: "127.0.0.1"
+    port: 3306
+    database: "swlegende_moderation"
+    username: "root"
+    password: "CHANGE_ME"
+    pool-size: 8
+    use-ssl: false
+
+messages:
+  prefix: "<gradient:#A855F7:#EC4899><bold>Freunde</bold></gradient> <dark_gray>»</dark_gray> "
