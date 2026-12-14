@@ -12,6 +12,7 @@ import net.minestom.server.event.entity.EntityAttackEvent;
 import net.minestom.server.event.inventory.InventoryCloseEvent;
 import net.minestom.server.event.inventory.InventoryPreClickEvent;
 import net.minestom.server.event.item.ItemDropEvent;
+import net.minestom.server.event.player.PlayerBlockPlaceEvent;
 import net.minestom.server.event.player.PlayerDisconnectEvent;
 import net.minestom.server.event.player.PlayerPluginMessageEvent;
 import net.minestom.server.event.player.PlayerSpawnEvent;
@@ -103,13 +104,19 @@ public final class FriendGuiManager {
             requestOpenMenu(event.getPlayer(), "FRIENDS", 0, "ONLINE");
         });
 
-        // 3. Rechtsklick auf Block mit dem Friends-Kopf -> Freundemenü öffnen (kein Platzieren!)
+        // 3. Rechtsklick auf Block mit dem Friends-Kopf -> Freundemenü öffnen
         events.addListener(PlayerUseItemOnBlockEvent.class, event -> {
             if (!isFriendsHead(event.getItemStack())) {
                 return;
             }
-            event.setCancelled(true);
             requestOpenMenu(event.getPlayer(), "FRIENDS", 0, "ONLINE");
+        });
+
+        // 3b. Platzieren des Friends-Kopfes verhindern
+        events.addListener(PlayerBlockPlaceEvent.class, event -> {
+            if (isFriendsHead(event.getPlayer().getItemInHand(event.getHand()))) {
+                event.setCancelled(true);
+            }
         });
 
         // 4. Spieler mit dem Friends-Kopf anhitten -> Freundschaftsanfrage senden!
