@@ -432,6 +432,15 @@ public class FriendService {
                     cleaned = cleaned.substring(0, 50);
                 }
 
+                if (!cleaned.isEmpty() && StatusContentFilter.isBlocked(cleaned)) {
+                    logger.warn("[StatusFilter] Unzulässiger Status von {} blockiert: {}", player.getUsername(), cleaned);
+                    player.sendMessage(prefixed("<red>Dieser Status enthält unzulässige, hasserfüllte oder diskriminierende Inhalte und wurde blockiert."));
+                    if (refreshStatusGui) {
+                        sendMenuDataToBackend(player, "STATUS", 0, guiSort != null ? guiSort : "ONLINE");
+                    }
+                    return;
+                }
+
                 lines[lineNumber - 1] = cleaned;
                 // Trim lines beyond player's rank
                 for (int i = maxLines; i < 3; i++) {
@@ -439,6 +448,15 @@ public class FriendService {
                 }
 
                 String combined = joinStatusLines(lines);
+                if (!combined.isEmpty() && StatusContentFilter.isBlocked(combined.replace('\n', ' '))) {
+                    logger.warn("[StatusFilter] Unzulässiger mehrzeiliger Status von {} blockiert.", player.getUsername());
+                    player.sendMessage(prefixed("<red>Dieser Status enthält unzulässige, hasserfüllte oder diskriminierende Inhalte und wurde blockiert."));
+                    if (refreshStatusGui) {
+                        sendMenuDataToBackend(player, "STATUS", 0, guiSort != null ? guiSort : "ONLINE");
+                    }
+                    return;
+                }
+
                 repo.updateStatus(player.getUniqueId(), combined.isEmpty() ? null : combined, System.currentTimeMillis());
 
                 if (cleaned.isEmpty()) {
