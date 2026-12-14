@@ -203,6 +203,7 @@ public final class FriendGuiManager {
                 if (event.getSlot() == 2) {
                     ACTIVE_ANVILS.remove(player.getUuid());
                     player.closeInventory();
+                    resyncExperience(player);
                     String safeText = anvil.currentText != null ? anvil.currentText.replace("|", " ").trim() : "";
                     sendToVelocity(player, "FRIEND:SET_STATUS_LINE|" + anvil.lineNumber + "|" + safeText);
                 }
@@ -226,6 +227,7 @@ public final class FriendGuiManager {
             AnvilSession anvil = ACTIVE_ANVILS.get(u);
             if (anvil != null && event.getInventory() == anvil.inventory) {
                 ACTIVE_ANVILS.remove(u);
+                resyncExperience(event.getPlayer());
             }
         });
 
@@ -267,6 +269,30 @@ public final class FriendGuiManager {
 
     private static void sendToVelocity(Player player, String payload) {
         player.sendPluginMessage(CHANNEL, payload.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Der Minecraft-Client zieht beim Amboss-Umbenennen lokal 1 XP-Level ab.
+     * Da serverseitig noch 2026 steht, würde ein einfaches setLevel(2026) kein Paket senden.
+     * Durch kurzes Umschalten + verzögerten Resync bleibt das XP-Level dauerhaft synchron auf 2026.
+     */
+    private static void resyncExperience(Player player) {
+        Runnable sync = () -> {
+            if (!player.isOnline()) {
+                return;
+            }
+            int level = player.getLevel();
+            float exp = player.getExp();
+            player.setLevel(Math.max(0, level - 1));
+            player.setLevel(level);
+            player.setExp(exp);
+        };
+        sync.run();
+        MinecraftServer.getSchedulerManager().scheduleTask(
+                sync,
+                TaskSchedule.tick(2),
+                TaskSchedule.stop()
+        );
     }
 
     // -------------------------------------------------------------------------
