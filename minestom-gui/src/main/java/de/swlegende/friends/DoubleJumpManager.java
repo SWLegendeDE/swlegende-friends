@@ -245,7 +245,7 @@ public final class DoubleJumpManager {
 
         ItemStack discord = ItemStack.of(Material.PLAYER_HEAD)
                 .with(DataComponents.PROFILE, new ResolvableProfile(new PlayerSkin(DISCORD_HEAD_B64, "")))
-                .withCustomName(MM.deserialize("<gradient:#5865F2:#8EA1E1><bold>ᴅɪsᴄᴏʀᴅ.ɢɢ/sᴡʟᴇɢᴇɴᴅᴇ.ᴅᴇ</bold></gradient>")
+                .withCustomName(MM.deserialize("<gradient:#5865F2:#8EA1E1><bold>ᴅɪsᴄᴏʀᴅ.sᴡʟᴇɢᴇɴᴅᴇ.ᴅᴇ</bold></gradient>")
                         .decoration(TextDecoration.ITALIC, false));
 
         for (int slot = 9; slot < 36; slot++) {
