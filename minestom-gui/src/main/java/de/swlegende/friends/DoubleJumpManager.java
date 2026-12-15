@@ -7,13 +7,17 @@ import net.minestom.server.coordinate.Vec;
 import net.minestom.server.entity.GameMode;
 import net.minestom.server.entity.Player;
 import net.minestom.server.event.GlobalEventHandler;
+import net.minestom.server.event.inventory.InventoryPreClickEvent;
+import net.minestom.server.event.item.ItemDropEvent;
 import net.minestom.server.event.player.PlayerDisconnectEvent;
 import net.minestom.server.event.player.PlayerGameModeChangeEvent;
 import net.minestom.server.event.player.PlayerMoveEvent;
 import net.minestom.server.event.player.PlayerSpawnEvent;
 import net.minestom.server.event.player.PlayerStartFlyingEvent;
+import net.minestom.server.event.player.PlayerSwapItemEvent;
 import net.minestom.server.network.packet.server.play.ParticlePacket;
 import net.minestom.server.particle.Particle;
+import net.minestom.server.scoreboard.Team;
 import net.minestom.server.sound.SoundEvent;
 import net.minestom.server.timer.TaskSchedule;
 
@@ -22,13 +26,24 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Lobby Double-Jump für alle Spieler:
- * - Doppeltes Drücken von Leertaste (Jump) startet einen kräftigen Vorwärts-/Aufwärts-Sprung.
- * - Weiße Wolken-Partikel (CLOUD) erscheinen an den Füßen + kurzer Trail in der Luft.
- * - Sobald der Spieler wieder den Boden berührt, ist der Double-Jump wieder bereit.
- * - Creative- und Spectator-Spieler können normal weiterfliegen.
+ * Lobby-Features & Schutz:
+ * 1. Inventar-Schutz: Im eigenen Inventar/Hotbar können Items nicht verschoben, gedroppt oder getauscht werden (außer Creative).
+ * 2. Lobby-Fliegen ab Monster+-Rang (Team-Sortiergewicht <= 9907): Spieler können normal in der Lobby fliegen.
+ * 3. Double-Jump für Spieler unter Monster+: Doppel-Leertaste startet Sprung mit weißen Wolken-Partikeln (CLOUD) an den Füßen.
+ * 4. Rang-Glow ab Media-Rang (Team-Sortiergewicht <= 9906): Spieler leuchten automatisch in der Farbe ihres Scoreboard-Teams/Rangs.
  */
 public final class DoubleJumpManager {
+
+    /**
+     * Team-Sortiergewichte in SWLegende (9999 - LuckPerms-Weight):
+     * - Default:  9999 / 9998
+     * - Monster:  9908 (Weight 91)
+     * - Monster+: 9907 (Weight 92) -> Lobby-Fliegen ab hier
+     * - Media:    9906 (Weight 93) -> Rang-Glow ab hier
+     * - Famous+:  <= 9905
+     */
+    private static final int MONSTER_PLUS_MAX_SORT = 9907;
+    private static final int MEDIA_MAX_SORT = 9906;
 
     private static final long COOLDOWN_MS = 350L;
     private static final Map<UUID, Long> LAST_JUMP = new ConcurrentHashMap<>();
@@ -39,14 +54,39 @@ public final class DoubleJumpManager {
     public static void register() {
         GlobalEventHandler events = MinecraftServer.getGlobalEventHandler();
 
+        // 1. Inventar-Schutz: Items im eigenen Inventar/Hotbar komplett sperren (außer Creative)
+        events.addListener(InventoryPreClickEvent.class, event -> {
+            Player player = event.getPlayer();
+            if (player.getGameMode() == GameMode.CREATIVE) {
+                return;
+            }
+            // event.getInventory() == null -> Klick im eigenen Spieler-Inventar / Hotbar
+            if (event.getInventory() == null) {
+                event.setCancelled(true);
+                player.getInventory().update();
+            }
+        });
+
+        events.addListener(PlayerSwapItemEvent.class, event -> {
+            if (event.getPlayer().getGameMode() != GameMode.CREATIVE) {
+                event.setCancelled(true);
+            }
+        });
+
+        events.addListener(ItemDropEvent.class, event -> {
+            if (event.getPlayer().getGameMode() != GameMode.CREATIVE) {
+                event.setCancelled(true);
+            }
+        });
+
+        // 2. Spawn & GameMode: Fliegen / Double-Jump + Rang-Glow initialisieren
         events.addListener(PlayerSpawnEvent.class, event -> {
             Player player = event.getPlayer();
-            enableDoubleJump(player);
-            // Kurz nach Spawn nochmal sichern, falls Lobby-Init allowFlying zurücksetzt
+            applyLobbyPerks(player);
             MinecraftServer.getSchedulerManager().scheduleTask(
                     () -> {
                         if (player.isOnline()) {
-                            enableDoubleJump(player);
+                            applyLobbyPerks(player);
                         }
                     },
                     TaskSchedule.millis(750L),
@@ -61,7 +101,7 @@ public final class DoubleJumpManager {
                 MinecraftServer.getSchedulerManager().scheduleTask(
                         () -> {
                             if (player.isOnline()) {
-                                enableDoubleJump(player);
+                                applyLobbyPerks(player);
                             }
                         },
                         TaskSchedule.tick(2),
@@ -70,9 +110,10 @@ public final class DoubleJumpManager {
             }
         });
 
+        // 3. Double-Jump (für Spieler unter Monster+) vs. echtes Fliegen (ab Monster+)
         events.addListener(PlayerStartFlyingEvent.class, event -> {
             Player player = event.getPlayer();
-            if (isNormalFlightMode(player)) {
+            if (canFreelyFly(player)) {
                 return;
             }
 
@@ -93,14 +134,13 @@ public final class DoubleJumpManager {
             spawnCloudBurst(player, 14, 0.35f, 0.08f);
             player.playSound(Sound.sound(SoundEvent.ENTITY_ENDER_DRAGON_FLAP, Sound.Source.PLAYER, 0.55f, 1.35f));
 
-            // Kurzer weißer Partikel-Trail an den Füßen während des Sprungs
             scheduleTrail(player, 100L);
             scheduleTrail(player, 200L);
         });
 
         events.addListener(PlayerMoveEvent.class, event -> {
             Player player = event.getPlayer();
-            if (isNormalFlightMode(player)) {
+            if (canFreelyFly(player)) {
                 return;
             }
             if (player.isOnGround() && !player.isAllowFlying()) {
@@ -112,19 +152,84 @@ public final class DoubleJumpManager {
                 LAST_JUMP.remove(event.getPlayer().getUuid())
         );
 
-        System.out.println("[SWLegende DoubleJump] Lobby Double-Jump mit weißen Partikeln aktiviert!");
+        // 4. Periodischer Sync (1s) für Rang-Glow (ab Media) & Monster+-Flugrecht (auch nach /nick oder Rang-Update)
+        MinecraftServer.getSchedulerManager().scheduleTask(
+                DoubleJumpManager::syncAllOnlinePlayers,
+                TaskSchedule.seconds(1),
+                TaskSchedule.seconds(1)
+        );
+
+        System.out.println("[SWLegende DoubleJump] Lobby-Inventarschutz, Double-Jump, Monster+-Fly & Media+-Glow aktiviert!");
     }
 
-    private static boolean isNormalFlightMode(Player player) {
-        GameMode gm = player.getGameMode();
-        return gm == GameMode.CREATIVE || gm == GameMode.SPECTATOR;
+    private static void syncAllOnlinePlayers() {
+        try {
+            for (Player player : MinecraftServer.getConnectionManager().getOnlinePlayers()) {
+                if (!player.isOnline()) {
+                    continue;
+                }
+                applyGlow(player);
+                if (canFreelyFly(player) && !player.isAllowFlying()) {
+                    player.setAllowFlying(true);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
-    private static void enableDoubleJump(Player player) {
-        if (!isNormalFlightMode(player)) {
+    private static void applyLobbyPerks(Player player) {
+        applyGlow(player);
+        if (canFreelyFly(player)) {
+            player.setAllowFlying(true);
+        } else {
             player.setFlying(false);
             player.setAllowFlying(true);
         }
+    }
+
+    private static void applyGlow(Player player) {
+        boolean shouldGlow = hasMediaOrHigher(player);
+        if (player.isGlowing() != shouldGlow) {
+            player.setGlowing(shouldGlow);
+        }
+    }
+
+    private static boolean canFreelyFly(Player player) {
+        GameMode gm = player.getGameMode();
+        if (gm == GameMode.CREATIVE || gm == GameMode.SPECTATOR) {
+            return true;
+        }
+        return hasMonsterPlusOrHigher(player);
+    }
+
+    private static boolean hasMonsterPlusOrHigher(Player player) {
+        int sortWeight = getTeamSortWeight(player);
+        if (sortWeight >= 0) {
+            return sortWeight <= MONSTER_PLUS_MAX_SORT;
+        }
+        return player.getPermissionLevel() > 0;
+    }
+
+    private static boolean hasMediaOrHigher(Player player) {
+        int sortWeight = getTeamSortWeight(player);
+        if (sortWeight >= 0) {
+            return sortWeight <= MEDIA_MAX_SORT;
+        }
+        return player.getPermissionLevel() > 0;
+    }
+
+    private static int getTeamSortWeight(Player player) {
+        Team team = player.getTeam();
+        if (team != null) {
+            String teamName = team.getTeamName();
+            if (teamName != null && teamName.length() >= 4) {
+                try {
+                    return Integer.parseInt(teamName.substring(0, 4));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return -1;
     }
 
     private static void scheduleTrail(Player player, long delayMs) {
