@@ -240,6 +240,7 @@ public final class FriendGuiManager {
         });
 
         PlayerHiderManager.register();
+        DoubleJumpManager.register();
         System.out.println("[SWLegende FriendsGUI] Minestom Freundemenü, Hotbar-Spielerkopf, Amboss-Status & Hit-to-Add aktiviert!");
     }
 
