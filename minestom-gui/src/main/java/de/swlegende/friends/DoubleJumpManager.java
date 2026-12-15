@@ -2,6 +2,7 @@ package de.swlegende.friends;
 
 import net.kyori.adventure.sound.Sound;
 import net.minestom.server.MinecraftServer;
+import net.minestom.server.component.DataComponents;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.coordinate.Vec;
 import net.minestom.server.entity.GameMode;
@@ -15,6 +16,7 @@ import net.minestom.server.event.player.PlayerMoveEvent;
 import net.minestom.server.event.player.PlayerSpawnEvent;
 import net.minestom.server.event.player.PlayerStartFlyingEvent;
 import net.minestom.server.event.player.PlayerSwapItemEvent;
+import net.minestom.server.item.ItemStack;
 import net.minestom.server.network.packet.server.play.ParticlePacket;
 import net.minestom.server.particle.Particle;
 import net.minestom.server.scoreboard.Team;
@@ -187,6 +189,7 @@ public final class DoubleJumpManager {
                     continue;
                 }
                 applyGlow(player);
+                stripHotbarLore(player);
                 if (canFreelyFly(player) && !player.isAllowFlying()) {
                     player.setAllowFlying(true);
                 }
@@ -195,8 +198,25 @@ public final class DoubleJumpManager {
         }
     }
 
+    private static void stripHotbarLore(Player player) {
+        if (player.getGameMode() == GameMode.CREATIVE) {
+            return;
+        }
+        for (int slot = 0; slot < 9; slot++) {
+            ItemStack item = player.getInventory().getItemStack(slot);
+            if (item == null || item.isAir()) {
+                continue;
+            }
+            var lore = item.get(DataComponents.LORE);
+            if (lore != null && !lore.isEmpty()) {
+                player.getInventory().setItemStack(slot, item.without(DataComponents.LORE));
+            }
+        }
+    }
+
     private static void applyLobbyPerks(Player player) {
         applyGlow(player);
+        stripHotbarLore(player);
         if (canFreelyFly(player)) {
             player.setAllowFlying(true);
         } else {

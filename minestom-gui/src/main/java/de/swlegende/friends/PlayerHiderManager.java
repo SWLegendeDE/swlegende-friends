@@ -191,32 +191,19 @@ public final class PlayerHiderManager {
     private static void giveHiderItem(Player player, HideMode mode) {
         String modelId;
         String displayName;
-        List<Component> lore;
 
         switch (mode) {
             case ALL -> {
                 modelId = "swlegende:hide_all_visible";
                 displayName = "<dark_gray>» </dark_gray><gradient:#22C55E:#4ADE80>sᴘɪᴇʟᴇʀ sɪᴄʜᴛʙᴀʀ</gradient>";
-                lore = List.of(
-                        parseNoItalic("<gray>Aktuell: <green><bold>Alle Spieler"),
-                        parseNoItalic("<dark_gray>» <yellow>Rechtsklick zum Wechseln")
-                );
             }
             case VIPS -> {
                 modelId = "swlegende:hide_all_vips";
                 displayName = "<dark_gray>» </dark_gray><gradient:#A855F7:#FACC15>ɴᴜʀ ᴠɪᴘs</gradient>";
-                lore = List.of(
-                        parseNoItalic("<gray>Aktuell: <light_purple><bold>Nur VIPs & Team"),
-                        parseNoItalic("<dark_gray>» <yellow>Rechtsklick zum Wechseln")
-                );
             }
             case NONE -> {
                 modelId = "swlegende:hide_all_none";
                 displayName = "<dark_gray>» </dark_gray><gradient:#EF4444:#F87171>ᴋᴇɪɴᴇ sᴘɪᴇʟᴇʀ</gradient>";
-                lore = List.of(
-                        parseNoItalic("<gray>Aktuell: <red><bold>Keine Spieler"),
-                        parseNoItalic("<dark_gray>» <yellow>Rechtsklick zum Wechseln")
-                );
             }
             default -> throw new IllegalStateException();
         }
@@ -224,7 +211,6 @@ public final class PlayerHiderManager {
         ItemStack item = ItemStack.of(Material.PAPER)
                 .with(DataComponents.ITEM_MODEL, modelId)
                 .withCustomName(parseNoItalic(displayName))
-                .withLore(lore)
                 .withTag(HIDER_TAG, (byte) 1);
         player.getInventory().setItemStack(HOTBAR_SLOT, item);
     }

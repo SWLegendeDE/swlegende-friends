@@ -247,10 +247,6 @@ public final class FriendGuiManager {
     private static void giveFriendsHead(Player player) {
         ItemStack head = buildPlayerHead(player.getSkin())
                 .withCustomName(parseNoItalic("<dark_gray>» </dark_gray><gradient:#A855F7:#EC4899>ꜰʀɪᴇɴᴅs</gradient>"))
-                .withLore(List.of(
-                        parseNoItalic("<gray>Rechtsklick: <light_purple>Freundemenü öffnen"),
-                        parseNoItalic("<gray>Spieler schlagen: <green>Freundschaftsanfrage senden")
-                ))
                 .withTag(FRIEND_HEAD_TAG, (byte) 1);
         player.getInventory().setItemStack(HOTBAR_SLOT, head);
     }
