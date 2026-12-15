@@ -1,12 +1,16 @@
 package de.swlegende.friends;
 
 import net.kyori.adventure.sound.Sound;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.TextDecoration;
+import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.minestom.server.MinecraftServer;
 import net.minestom.server.component.DataComponents;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.coordinate.Vec;
 import net.minestom.server.entity.GameMode;
 import net.minestom.server.entity.Player;
+import net.minestom.server.entity.PlayerSkin;
 import net.minestom.server.event.GlobalEventHandler;
 import net.minestom.server.event.inventory.InventoryPreClickEvent;
 import net.minestom.server.event.item.ItemDropEvent;
@@ -17,7 +21,9 @@ import net.minestom.server.event.player.PlayerSpawnEvent;
 import net.minestom.server.event.player.PlayerStartFlyingEvent;
 import net.minestom.server.event.player.PlayerSwapItemEvent;
 import net.minestom.server.item.ItemStack;
+import net.minestom.server.item.Material;
 import net.minestom.server.network.packet.server.play.ParticlePacket;
+import net.minestom.server.network.player.ResolvableProfile;
 import net.minestom.server.particle.Particle;
 import net.minestom.server.scoreboard.Team;
 import net.minestom.server.scoreboard.TeamManager;
@@ -214,9 +220,51 @@ public final class DoubleJumpManager {
         }
     }
 
+    private static final MiniMessage MM = MiniMessage.miniMessage();
+    private static final String YOUTUBE_HEAD_B64 =
+            "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvZDJmNmMwN2EzMjZkZWY5ODRlNzJmNzcyZWQ2NDU0NDlmNWVjOTZjNmNhMjU2NDk5YjVkMmI4NGE4ZGNlIn19fQ==";
+    private static final String DISCORD_HEAD_B64 =
+            "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvNzg3M2MxMmJmZmI1MjUxYTBiODhkNWFlNzVjNzI0N2NiMzlhNzVmZjFhODFjYmU0YzhhMzliMzExZGRlZGEifX19";
+
+    private static void fillSocialInventory(Player player) {
+        if (player.getGameMode() == GameMode.CREATIVE) {
+            return;
+        }
+        ItemStack glass = ItemStack.of(Material.LIGHT_BLUE_STAINED_GLASS_PANE)
+                .withCustomName(Component.text(" ").decoration(TextDecoration.ITALIC, false));
+
+        ItemStack tiktok = ItemStack.of(Material.PAPER)
+                .with(DataComponents.ITEM_MODEL, "swlegende:tiktok_head")
+                .withCustomName(MM.deserialize("<gradient:#00F2EA:#FF0050><bold>TikTok</bold></gradient> <dark_gray>» <gradient:#00F2EA:#FF0050>SWLegende</gradient>")
+                        .decoration(TextDecoration.ITALIC, false));
+
+        ItemStack youtube = ItemStack.of(Material.PLAYER_HEAD)
+                .with(DataComponents.PROFILE, new ResolvableProfile(new PlayerSkin(YOUTUBE_HEAD_B64, "")))
+                .withCustomName(MM.deserialize("<gradient:#FF0000:#FF5252><bold>YouTube</bold></gradient> <dark_gray>» <gradient:#FF0000:#FF5252>SWLegende</gradient>")
+                        .decoration(TextDecoration.ITALIC, false));
+
+        ItemStack discord = ItemStack.of(Material.PLAYER_HEAD)
+                .with(DataComponents.PROFILE, new ResolvableProfile(new PlayerSkin(DISCORD_HEAD_B64, "")))
+                .withCustomName(MM.deserialize("<gradient:#5865F2:#8EA1E1><bold>Discord</bold></gradient> <dark_gray>» <gradient:#5865F2:#8EA1E1>discord.gg/swlegende</gradient>")
+                        .decoration(TextDecoration.ITALIC, false));
+
+        for (int slot = 9; slot < 36; slot++) {
+            if (slot == 19) {
+                player.getInventory().setItemStack(slot, tiktok);
+            } else if (slot == 22) {
+                player.getInventory().setItemStack(slot, youtube);
+            } else if (slot == 25) {
+                player.getInventory().setItemStack(slot, discord);
+            } else {
+                player.getInventory().setItemStack(slot, glass);
+            }
+        }
+    }
+
     private static void applyLobbyPerks(Player player) {
         applyGlow(player);
         stripHotbarLore(player);
+        fillSocialInventory(player);
         if (canFreelyFly(player)) {
             player.setAllowFlying(true);
         } else {
