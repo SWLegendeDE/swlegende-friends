@@ -189,27 +189,26 @@ public final class PlayerHiderManager {
     }
 
     private static void giveHiderItem(Player player, HideMode mode) {
-        String modelId;
+        Material material;
         String displayName;
 
         switch (mode) {
             case ALL -> {
-                modelId = "swlegende:hide_all_visible";
+                material = Material.LIME_DYE;
                 displayName = "<dark_gray>» </dark_gray><gradient:#22C55E:#4ADE80>sᴘɪᴇʟᴇʀ sɪᴄʜᴛʙᴀʀ</gradient>";
             }
             case VIPS -> {
-                modelId = "swlegende:hide_all_vips";
+                material = Material.PURPLE_DYE;
                 displayName = "<dark_gray>» </dark_gray><gradient:#A855F7:#FACC15>ɴᴜʀ ᴠɪᴘs</gradient>";
             }
             case NONE -> {
-                modelId = "swlegende:hide_all_none";
+                material = Material.RED_DYE;
                 displayName = "<dark_gray>» </dark_gray><gradient:#EF4444:#F87171>ᴋᴇɪɴᴇ sᴘɪᴇʟᴇʀ</gradient>";
             }
             default -> throw new IllegalStateException();
         }
 
-        ItemStack item = ItemStack.of(Material.PAPER)
-                .with(DataComponents.ITEM_MODEL, modelId)
+        ItemStack item = ItemStack.of(material)
                 .withCustomName(parseNoItalic(displayName))
                 .withTag(HIDER_TAG, (byte) 1);
         player.getInventory().setItemStack(HOTBAR_SLOT, item);
