@@ -18,19 +18,22 @@ import net.minestom.server.event.player.PlayerSwapItemEvent;
 import net.minestom.server.network.packet.server.play.ParticlePacket;
 import net.minestom.server.particle.Particle;
 import net.minestom.server.scoreboard.Team;
+import net.minestom.server.scoreboard.TeamManager;
 import net.minestom.server.sound.SoundEvent;
 import net.minestom.server.timer.TaskSchedule;
 
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Lobby-Features & Schutz:
- * 1. Inventar-Schutz: Im eigenen Inventar/Hotbar können Items nicht verschoben, gedroppt oder getauscht werden (außer Creative).
- * 2. Lobby-Fliegen ab Monster+-Rang (Team-Sortiergewicht <= 9907): Spieler können normal in der Lobby fliegen.
+ * 1. Inventar-Schutz: Im eigenen Inventar/Hotbar können Items gar nicht verschoben, per Zahlentaste (1-9) getauscht,
+ *    mit F in die Offhand gelegt oder mit Q gedroppt werden (außer Creative).
+ * 2. Lobby-Fliegen ab Monster+-Rang (Team-Sortiergewicht <= 9907 oder Rang-Keyword): Spieler können normal in der Lobby fliegen.
  * 3. Double-Jump für Spieler unter Monster+: Doppel-Leertaste startet Sprung mit weißen Wolken-Partikeln (CLOUD) an den Füßen.
- * 4. Rang-Glow ab Media-Rang (Team-Sortiergewicht <= 9906): Spieler leuchten automatisch in der Farbe ihres Scoreboard-Teams/Rangs.
+ * 4. Rang-Glow ab Media-Rang (Team-Sortiergewicht <= 9906 oder Rang-Keyword): Spieler leuchten in der Farbe ihres Scoreboard-Teams/Rangs.
  */
 public final class DoubleJumpManager {
 
@@ -54,16 +57,25 @@ public final class DoubleJumpManager {
     public static void register() {
         GlobalEventHandler events = MinecraftServer.getGlobalEventHandler();
 
-        // 1. Inventar-Schutz: Items im eigenen Inventar/Hotbar komplett sperren (außer Creative)
+        // 1. Inventar-Schutz: Items im eigenen Inventar/Hotbar komplett sperren (inkl. Zahlentasten 1-9, Shift, Drag)
         events.addListener(InventoryPreClickEvent.class, event -> {
             Player player = event.getPlayer();
             if (player.getGameMode() == GameMode.CREATIVE) {
                 return;
             }
-            // event.getInventory() == null -> Klick im eigenen Spieler-Inventar / Hotbar
             if (event.getInventory() == null) {
                 event.setCancelled(true);
                 player.getInventory().update();
+                // 1 Tick später nochmal synchronisieren, damit Client-Prediction bei Hotbar-Swaps (Tasten 1-9) sofort zurückspringt
+                MinecraftServer.getSchedulerManager().scheduleTask(
+                        () -> {
+                            if (player.isOnline()) {
+                                player.getInventory().update();
+                            }
+                        },
+                        TaskSchedule.nextTick(),
+                        TaskSchedule.stop()
+                );
             }
         });
 
@@ -87,9 +99,15 @@ public final class DoubleJumpManager {
                     () -> {
                         if (player.isOnline()) {
                             applyLobbyPerks(player);
+                            Team t = resolveTeam(player);
+                            System.out.println("[SWLegende LobbyPerks] " + player.getUsername()
+                                    + " team=" + (t != null ? t.getTeamName() : "null")
+                                    + " color=" + (t != null ? t.getTeamColor() : "null")
+                                    + " fly=" + canFreelyFly(player)
+                                    + " glow=" + hasMediaOrHigher(player));
                         }
                     },
-                    TaskSchedule.millis(750L),
+                    TaskSchedule.millis(1200L),
                     TaskSchedule.stop()
             );
         });
@@ -152,7 +170,7 @@ public final class DoubleJumpManager {
                 LAST_JUMP.remove(event.getPlayer().getUuid())
         );
 
-        // 4. Periodischer Sync (1s) für Rang-Glow (ab Media) & Monster+-Flugrecht (auch nach /nick oder Rang-Update)
+        // 4. Periodischer Sync (1s) für Rang-Glow (ab Media) & Monster+-Flugrecht
         MinecraftServer.getSchedulerManager().scheduleTask(
                 DoubleJumpManager::syncAllOnlinePlayers,
                 TaskSchedule.seconds(1),
@@ -203,33 +221,97 @@ public final class DoubleJumpManager {
     }
 
     private static boolean hasMonsterPlusOrHigher(Player player) {
-        int sortWeight = getTeamSortWeight(player);
-        if (sortWeight >= 0) {
-            return sortWeight <= MONSTER_PLUS_MAX_SORT;
+        Team team = resolveTeam(player);
+        if (team != null) {
+            String name = team.getTeamName();
+            int sortWeight = parseLeadingNumber(name);
+            if (sortWeight >= 0) {
+                return sortWeight <= MONSTER_PLUS_MAX_SORT;
+            }
+            if (matchesMediaOrHigherKeyword(name) || matchesMonsterPlusKeyword(name)) {
+                return true;
+            }
         }
         return player.getPermissionLevel() > 0;
     }
 
     private static boolean hasMediaOrHigher(Player player) {
-        int sortWeight = getTeamSortWeight(player);
-        if (sortWeight >= 0) {
-            return sortWeight <= MEDIA_MAX_SORT;
+        Team team = resolveTeam(player);
+        if (team != null) {
+            String name = team.getTeamName();
+            int sortWeight = parseLeadingNumber(name);
+            if (sortWeight >= 0) {
+                return sortWeight <= MEDIA_MAX_SORT;
+            }
+            if (matchesMediaOrHigherKeyword(name)) {
+                return true;
+            }
         }
         return player.getPermissionLevel() > 0;
     }
 
-    private static int getTeamSortWeight(Player player) {
+    private static Team resolveTeam(Player player) {
         Team team = player.getTeam();
         if (team != null) {
-            String teamName = team.getTeamName();
-            if (teamName != null && teamName.length() >= 4) {
-                try {
-                    return Integer.parseInt(teamName.substring(0, 4));
-                } catch (NumberFormatException ignored) {
+            return team;
+        }
+        TeamManager tm = MinecraftServer.getTeamManager();
+        if (tm != null) {
+            String username = player.getUsername();
+            for (Team candidate : tm.getTeams()) {
+                if (candidate.getMembers().contains(username)) {
+                    return candidate;
                 }
             }
         }
-        return -1;
+        return null;
+    }
+
+    private static int parseLeadingNumber(String teamName) {
+        if (teamName == null || teamName.isEmpty()) {
+            return -1;
+        }
+        int end = 0;
+        while (end < teamName.length() && Character.isDigit(teamName.charAt(end))) {
+            end++;
+        }
+        if (end == 0) {
+            return -1;
+        }
+        try {
+            return Integer.parseInt(teamName.substring(0, end));
+        } catch (NumberFormatException ignored) {
+            return -1;
+        }
+    }
+
+    private static boolean matchesMonsterPlusKeyword(String teamName) {
+        if (teamName == null) {
+            return false;
+        }
+        String lower = teamName.toLowerCase(Locale.ROOT);
+        return lower.contains("monster+") || lower.contains("monsterplus") || lower.contains("nick_mp");
+    }
+
+    private static boolean matchesMediaOrHigherKeyword(String teamName) {
+        if (teamName == null) {
+            return false;
+        }
+        String lower = teamName.toLowerCase(Locale.ROOT);
+        return lower.contains("owner")
+                || lower.contains("admin")
+                || lower.contains("dev")
+                || lower.contains("mod")
+                || lower.contains("sup")
+                || lower.contains("staff")
+                || lower.contains("team")
+                || lower.contains("builder")
+                || lower.contains("content")
+                || lower.contains("famous")
+                || lower.contains("media")
+                || lower.contains("creator")
+                || lower.contains("yt")
+                || lower.contains("youtuber");
     }
 
     private static void scheduleTrail(Player player, long delayMs) {
