@@ -235,17 +235,17 @@ public final class DoubleJumpManager {
 
         ItemStack tiktok = ItemStack.of(Material.PAPER)
                 .with(DataComponents.ITEM_MODEL, "swlegende:tiktok_head")
-                .withCustomName(MM.deserialize("<gradient:#00F2EA:#FF0050><bold>TikTok</bold></gradient> <dark_gray>» <gradient:#00F2EA:#FF0050>SWLegende</gradient>")
+                .withCustomName(MM.deserialize("<gradient:#00F2EA:#FF0050><bold>SWLegende.de</bold></gradient>")
                         .decoration(TextDecoration.ITALIC, false));
 
         ItemStack youtube = ItemStack.of(Material.PLAYER_HEAD)
                 .with(DataComponents.PROFILE, new ResolvableProfile(new PlayerSkin(YOUTUBE_HEAD_B64, "")))
-                .withCustomName(MM.deserialize("<gradient:#FF0000:#FF5252><bold>YouTube</bold></gradient> <dark_gray>» <gradient:#FF0000:#FF5252>SWLegende</gradient>")
+                .withCustomName(MM.deserialize("<gradient:#FF0000:#FF5252><bold>SWLegende.de</bold></gradient>")
                         .decoration(TextDecoration.ITALIC, false));
 
         ItemStack discord = ItemStack.of(Material.PLAYER_HEAD)
                 .with(DataComponents.PROFILE, new ResolvableProfile(new PlayerSkin(DISCORD_HEAD_B64, "")))
-                .withCustomName(MM.deserialize("<gradient:#5865F2:#8EA1E1><bold>Discord</bold></gradient> <dark_gray>» <gradient:#5865F2:#8EA1E1>discord.gg/swlegende</gradient>")
+                .withCustomName(MM.deserialize("<gradient:#5865F2:#8EA1E1><bold>discord.gg/swlegende.de</bold></gradient>")
                         .decoration(TextDecoration.ITALIC, false));
 
         for (int slot = 9; slot < 36; slot++) {
