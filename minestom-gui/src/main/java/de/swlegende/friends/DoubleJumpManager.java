@@ -63,7 +63,7 @@ public final class DoubleJumpManager {
             if (player.getGameMode() == GameMode.CREATIVE) {
                 return;
             }
-            if (event.getInventory() == null) {
+            if (event.getInventory() == null || event.getInventory() == player.getInventory()) {
                 event.setCancelled(true);
                 player.getInventory().update();
                 // 1 Tick später nochmal synchronisieren, damit Client-Prediction bei Hotbar-Swaps (Tasten 1-9) sofort zurückspringt
